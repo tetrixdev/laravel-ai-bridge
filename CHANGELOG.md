@@ -3,7 +3,7 @@
 Release notes for earlier versions are on the GitHub releases page of
 tetrixdev/laravel-ai-bridge. This file starts with 0.16.0-RC1.
 
-## Unreleased — to be released as 0.28.1
+## [0.28.1] — 2026-12-01
 
 ### Added
 
