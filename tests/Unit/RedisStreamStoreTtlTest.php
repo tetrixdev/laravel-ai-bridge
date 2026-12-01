@@ -327,3 +327,144 @@ test('an event whose append succeeded is not appended again when a later command
     expect(array_map(fn (array $e) => $e['data']['content'], $store->range('req-dup')))->toBe(['a', 'b'])
         ->and($handler->hasUnstored())->toBeFalse();
 });
+
+/*
+| A turn can stay alive on its machine with nothing to write: an answered turn whose
+| background command still runs sends no frames. Its entry expired an hour after the
+| last event, the reader's liveness check then read not_found, and the chat gave up
+| on a turn the machine still ran (and refused the next message for it).
+*/
+
+test('renew keeps a quiet running turn past ttl_streaming', function () {
+    $redis = new ClockedRedis;
+    $store = clocked_store($redis);
+
+    $store->start('req-bg', ['connection_id' => 7]);
+    $store->putValue('req-bg', 'k', ['a' => 1]);
+    $redis->now = 600;
+    $store->appendEvent('req-bg', 'block_delta', []);
+
+    // The reader confirms the machine still runs it, every so often, for two hours.
+    for ($minute = 30; $minute <= 150; $minute += 30) {
+        $redis->now = 600 + $minute * 60;
+        expect($store->renew('req-bg'))->toBeTrue();
+    }
+
+    $redis->now = 600 + 150 * 60 + 3599;
+    $status = $store->status('req-bg');
+
+    // MUTATION: make renew() a no-op and this reads not_found.
+    expect($status['status'])->toBe('streaming')
+        ->and($status['metadata']['connection_id'] ?? null)->toBe(7)
+        ->and($status['event_count'])->toBe(1)
+        ->and($store->getValue('req-bg', 'k'))->toBe(['a' => 1]);
+});
+
+test('renew does not stretch a finished turn, nor bring back one already gone', function () {
+    $redis = new ClockedRedis;
+    $store = clocked_store($redis);
+
+    $store->start('req-fin', []);
+    $store->complete('req-fin', 'completed');
+
+    expect($store->renew('req-fin'))->toBeFalse();
+    $redis->now = 1800;
+    expect($store->status('req-fin')['status'])->toBe('not_found');
+
+    $store->start('req-old', []);
+    $redis->now += 3600;
+
+    expect($store->renew('req-old'))->toBeFalse()
+        ->and($store->status('req-old')['status'])->toBe('not_found');
+});
+
+test('the array driver answers renew by whether the turn still streams', function () {
+    $store = new \Tetrix\AiBridge\Streaming\Drivers\ArrayStreamStore;
+
+    $store->start('a', []);
+    expect($store->renew('a'))->toBeTrue();
+
+    $store->complete('a', 'cancelled');
+    expect($store->renew('a'))->toBeFalse()
+        ->and($store->renew('never'))->toBeFalse();
+});
+
+/** A ClockedRedis that runs a callback once, just after a given command, as another process would. */
+final class InterleavingRedis
+{
+    /** @var (Closure(): void)|null */
+    public ?Closure $after = null;
+
+    public function __construct(public ClockedRedis $inner, private string $command, private string $key) {}
+
+    public function __call(string $method, array $args): mixed
+    {
+        $result = $this->inner->{$method}(...$args);
+        if ($this->after !== null && $method === $this->command && ($args[0] ?? null) === $this->key) {
+            $after = $this->after;
+            $this->after = null;
+            $after();
+        }
+
+        return $result;
+    }
+}
+
+function store_on(object $client): RedisStreamStore
+{
+    $connection = new class($client) extends Connection
+    {
+        public function __construct(object $client)
+        {
+            $this->client = $client;
+        }
+
+        public function createSubscription($channels, Closure $callback, $method = 'subscribe')
+        {
+        }
+    };
+    $factory = new class($connection) implements RedisFactory
+    {
+        public function __construct(private Connection $connection) {}
+
+        public function connection($name = null)
+        {
+            return $this->connection;
+        }
+    };
+
+    return new RedisStreamStore($factory, null, 'ai-bridge:stream', 3600, 1800);
+}
+
+test('a turn that ends while it is being renewed keeps its short life (CodeRabbit on #68)', function () {
+    $clock = new ClockedRedis;
+    // complete() runs after renew() checked the status and renewed it, before the other keys.
+    $redis = new InterleavingRedis($clock, 'expire', 'ai-bridge:stream:req-race:status');
+    $store = store_on($redis);
+
+    $store->start('req-race', []);
+    $store->putValue('req-race', 'k', ['a' => 1]);
+    $store->appendEvent('req-race', 'block_delta', []);
+    $redis->after = fn () => $store->complete('req-race', 'completed');
+
+    // MUTATION: drop the second look in renew() and this answers true, and the events,
+    // metadata and values outlive the finished turn by ttl_streaming.
+    expect($store->renew('req-race'))->toBeFalse();
+
+    $clock->now = 1800;
+    foreach (['status', 'events', 'meta', 'values'] as $part) {
+        expect($clock->exists("ai-bridge:stream:req-race:{$part}"))->toBe(0);
+    }
+});
+
+test('renew does not answer true for a turn whose status expired while it ran', function () {
+    $clock = new ClockedRedis;
+    $redis = new InterleavingRedis($clock, 'get', 'ai-bridge:stream:req-exp:status');
+    $store = store_on($redis);
+
+    $store->start('req-exp', []);
+    $clock->now = 3599;
+    $redis->after = function () use ($clock) { $clock->now = 3600; };
+
+    expect($store->renew('req-exp'))->toBeFalse();
+});

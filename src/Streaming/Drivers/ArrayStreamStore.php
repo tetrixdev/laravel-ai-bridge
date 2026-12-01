@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tetrix\AiBridge\Streaming\Drivers;
 
 use Tetrix\AiBridge\Contracts\MergesStreamMetadata;
+use Tetrix\AiBridge\Contracts\RenewsStream;
 use Tetrix\AiBridge\Contracts\StoresStreamValues;
 use Tetrix\AiBridge\Contracts\StreamStoreContract;
 
@@ -14,7 +15,7 @@ use Tetrix\AiBridge\Contracts\StreamStoreContract;
  * Not suitable for production: state lives in the PHP process only, so the
  * web process cannot see what the serve process wrote (and vice versa).
  */
-final class ArrayStreamStore implements StreamStoreContract, MergesStreamMetadata, StoresStreamValues
+final class ArrayStreamStore implements StreamStoreContract, MergesStreamMetadata, RenewsStream, StoresStreamValues
 {
     /** @var array<string, array{status: string, metadata: array<string, mixed>, events: list<array{index: int, event: string, data: array<string, mixed>}>, aborted: bool}> */
     private array $turns = [];
@@ -110,6 +111,12 @@ final class ArrayStreamStore implements StreamStoreContract, MergesStreamMetadat
             'last_event_index' => $count === 0 ? -1 : $count - 1,
             'metadata' => $turn['metadata'],
         ];
+    }
+
+    /** Nothing expires in memory: renewing only answers whether the turn still streams. */
+    public function renew(string $requestId): bool
+    {
+        return ($this->turns[$requestId]['status'] ?? null) === 'streaming';
     }
 
     public function setAbort(string $requestId): void

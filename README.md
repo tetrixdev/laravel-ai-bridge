@@ -476,7 +476,7 @@ Full reference for `config/ai-bridge.php`:
 | `stream_store.default` | `AI_BRIDGE_STREAM_STORE` | `redis` | Per-turn event buffer driver. Ships with `redis` and `array` (tests); apps register their own via `StreamStore::extend()`. |
 | `stream_store.redis.connection` | `AI_BRIDGE_STREAM_REDIS_CONNECTION` | `null` | Redis connection from `config/database.php`. `null` = app default. |
 | `stream_store.redis.prefix` | `AI_BRIDGE_STREAM_REDIS_PREFIX` | `ai-bridge:stream` | Key prefix for buffer entries. |
-| `stream_store.redis.ttl_streaming` | `AI_BRIDGE_STREAM_TTL_STREAMING` | `3600` | TTL (s) while a turn is live; refreshed on every event. |
+| `stream_store.redis.ttl_streaming` | `AI_BRIDGE_STREAM_TTL_STREAMING` | `3600` | TTL (s) while a turn is live; refreshed on every event, and by `RenewsStream::renew()` for a turn its machine still runs with nothing to write. |
 | `stream_store.redis.ttl_completed` | `AI_BRIDGE_STREAM_TTL_COMPLETED` | `1800` | TTL (s) once a turn has terminated; bounds how long a recent page-load can replay. |
 | `stream_store.poll_interval_ms` | `AI_BRIDGE_STREAM_POLL_MS` | `100` | SSE long-poll interval while a turn is streaming. |
 | `stream_store.keepalive_interval_s` | `AI_BRIDGE_STREAM_KEEPALIVE_S` | `30` | SSE keepalive comment cadence (must beat intermediate proxy idle timeouts). |

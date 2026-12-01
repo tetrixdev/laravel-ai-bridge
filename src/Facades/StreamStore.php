@@ -32,6 +32,7 @@ use Tetrix\AiBridge\Streaming\StreamStoreManager;
  * @method static void cleanup(string $requestId)
  * @method static void putValue(string $requestId, string $key, array $value) Only on a driver implementing StoresStreamValues.
  * @method static array|null getValue(string $requestId, string $key) Only on a driver implementing StoresStreamValues.
+ * @method static bool renew(string $requestId) Only on a driver implementing RenewsStream.
  * @method static \Tetrix\AiBridge\Contracts\StreamStoreContract driver(?string $driver = null)
  * @method static \Tetrix\AiBridge\Streaming\StreamStoreManager extend(string $driver, \Closure $callback)
  *

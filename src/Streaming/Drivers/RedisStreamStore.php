@@ -8,6 +8,7 @@ use Illuminate\Contracts\Redis\Factory as RedisFactory;
 use Illuminate\Redis\Connections\Connection;
 use Illuminate\Support\Facades\Log;
 use Tetrix\AiBridge\Contracts\MergesStreamMetadata;
+use Tetrix\AiBridge\Contracts\RenewsStream;
 use Tetrix\AiBridge\Contracts\StoresStreamValues;
 use Tetrix\AiBridge\Contracts\StreamStoreContract;
 
@@ -26,7 +27,7 @@ use Tetrix\AiBridge\Contracts\StreamStoreContract;
  *   On complete(), TTL is shortened to $completedTtl so a recent reload can
  *   still replay but the entry doesn't linger.
  */
-final class RedisStreamStore implements StreamStoreContract, MergesStreamMetadata, StoresStreamValues
+final class RedisStreamStore implements StreamStoreContract, MergesStreamMetadata, RenewsStream, StoresStreamValues
 {
     public function __construct(
         private readonly RedisFactory $redis,
@@ -80,6 +81,38 @@ final class RedisStreamStore implements StreamStoreContract, MergesStreamMetadat
             // outlive its status, which complete() shortened to $completedTtl.
             $status === 'streaming' ? $this->streamingTtl : $this->completedTtl,
         );
+    }
+
+    public function renew(string $requestId): bool
+    {
+        $conn = $this->conn();
+        $statusKey = $this->key($requestId, 'status');
+
+        if ($conn->get($statusKey) !== 'streaming') {
+            return false;
+        }
+
+        $parts = ['status', 'events', 'meta', 'values'];
+        $renewed = (bool) $conn->expire($statusKey, $this->streamingTtl);
+        foreach (array_slice($parts, 1) as $part) {
+            $conn->expire($this->key($requestId, $part), $this->streamingTtl);
+        }
+
+        // The check and the renewal are separate commands, so the turn may have ended in
+        // between (CodeRabbit on #68). complete() rewrites the status first, so looking
+        // again after the renewal catches every interleaving: a turn that ended gets its
+        // short life back, and one whose status expired meanwhile is not called renewed.
+        // Plain commands rather than a Lua script, which would need the four keys in one
+        // hash slot on a Redis Cluster.
+        if ($conn->get($statusKey) !== 'streaming') {
+            foreach ($parts as $part) {
+                $conn->expire($this->key($requestId, $part), $this->completedTtl);
+            }
+
+            return false;
+        }
+
+        return $renewed;
     }
 
     public function putValue(string $requestId, string $key, array $value): void

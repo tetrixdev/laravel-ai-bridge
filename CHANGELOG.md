@@ -3,6 +3,23 @@
 Release notes for earlier versions are on the GitHub releases page of
 tetrixdev/laravel-ai-bridge. This file starts with 0.16.0-RC1.
 
+## Unreleased — to be released as 0.28.1
+
+### Added
+
+- **`Contracts\RenewsStream`**: `renew($requestId)` keeps a running turn's stream entry (status,
+  event log, metadata and values) for another full `ttl_streaming` without writing an event, and
+  answers whether the turn still streams. Only while it streams: a finished turn keeps its short
+  life and an expired one is not brought back. Both bundled drivers implement it; a separate
+  interface, so drivers registered through `StreamStore::extend()` keep working.
+
+### Fixed
+
+- A turn its machine still ran with nothing to write (an answered turn whose background command
+  still runs sends no frames) lost its entry `ttl_streaming` after its last event and read as
+  `not_found`, so a reader checking whether the machine still runs it was told no. A reader that
+  has confirmed the machine still runs the turn can now renew it.
+
 ## [0.28.0] — 2026-11-26
 
 ### Added
